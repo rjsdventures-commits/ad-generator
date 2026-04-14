@@ -1,0 +1,479 @@
+import { useState, useCallback } from "react";
+import { generateAdCopy } from "@/lib/adGenerator";
+import { cleanProductName } from "@/lib/cleanProductName";
+import { FormData, AdOutputs } from "@/lib/types";
+import { Section } from "@/components/Section";
+import { OutputCard } from "@/components/OutputCard";
+import { ExportBar } from "@/components/ExportBar";
+import { downloadTxt, downloadAdSheet, copyAllOutputs } from "@/lib/export";
+
+const DEFAULT_FORM: FormData = {
+  productUrl: "",
+  productName: "",
+  productType: "",
+  brand: "",
+  audience: "",
+  benefits: "",
+  mainProblem: "",
+  salePrice: "",
+  regularPrice: "",
+  discountPercent: "",
+  cta: "",
+  tone: "Friendly",
+  brandStyle: "",
+  notes: "",
+  holiday: "",
+  platform: "",
+};
+
+const TONE_PRESETS = ["Friendly", "Bold", "Luxury", "Clean", "Urgent", "Giftable", "Problem/Solution"];
+const CTA_PRESETS = ["Shop Now", "Grab Yours", "Limited Time", "Learn More", "See Details", "Try It Today"];
+const PLATFORM_PRESETS = ["Facebook", "Instagram", "Google Ads", "Email", "SMS", "Shopify", "eBay"];
+
+export default function AdGenerator() {
+  const [form, setForm] = useState<FormData>(DEFAULT_FORM);
+  const [outputs, setOutputs] = useState<AdOutputs | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [cleanLoading, setCleanLoading] = useState(false);
+  const [scrapeLoading, setScrapeLoading] = useState(false);
+  const [scrapeError, setScrapeError] = useState("");
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({
+    url: true,
+    details: true,
+    offer: true,
+    generate: true,
+    outputs: true,
+  });
+
+  const toggleSection = (key: string) => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const updateField = (field: keyof FormData, value: string) => {
+    setForm((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const handleScrape = async () => {
+    if (!form.productUrl.trim()) return;
+    setScrapeLoading(true);
+    setScrapeError("");
+    try {
+      const res = await fetch(`/api/scrape?url=${encodeURIComponent(form.productUrl.trim())}`);
+      if (!res.ok) throw new Error("Could not fetch");
+      const data = await res.json();
+      setForm((prev) => ({
+        ...prev,
+        productName: data.title || prev.productName,
+        salePrice: data.price || prev.salePrice,
+        benefits: data.description || prev.benefits,
+        brand: data.brand || prev.brand,
+      }));
+    } catch {
+      setScrapeError(
+        "This site blocks live scraping (Amazon, Walmart, etc.). Copy and paste the product title and details manually below."
+      );
+    } finally {
+      setScrapeLoading(false);
+    }
+  };
+
+  const handleCleanName = () => {
+    if (!form.productName.trim()) return;
+    setCleanLoading(true);
+    setTimeout(() => {
+      setForm((prev) => ({ ...prev, productName: cleanProductName(prev.productName) }));
+      setCleanLoading(false);
+    }, 200);
+  };
+
+  const handleGenerate = () => {
+    setLoading(true);
+    setTimeout(() => {
+      const result = generateAdCopy(form);
+      setOutputs(result);
+      setLoading(false);
+      setOpenSections((prev) => ({ ...prev, outputs: true }));
+      setTimeout(() => {
+        document.getElementById("outputs-section")?.scrollIntoView({ behavior: "smooth" });
+      }, 100);
+    }, 400);
+  };
+
+  const allOutputText = outputs ? getAllOutputText(outputs) : "";
+
+  return (
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 pb-32">
+      <header className="sticky top-0 z-40 bg-zinc-900/95 backdrop-blur border-b border-zinc-800 px-4 py-3">
+        <div className="max-w-2xl mx-auto flex items-center justify-between">
+          <div>
+            <span className="text-orange-400 font-bold text-sm tracking-widest uppercase">AdGen</span>
+            <span className="ml-2 text-xs text-zinc-500 bg-zinc-800 px-2 py-0.5 rounded-full">v2</span>
+          </div>
+          <div className="text-xs text-zinc-500">Social Static Ad Generator</div>
+        </div>
+      </header>
+
+      <div className="max-w-2xl mx-auto px-4 pt-6 space-y-4">
+
+        {/* SECTION 1: Product URL */}
+        <Section
+          number="1"
+          title="Product URL"
+          id="url"
+          isOpen={openSections.url}
+          onToggle={() => toggleSection("url")}
+        >
+          <div className="space-y-3">
+            <div className="flex gap-2">
+              <input
+                className="flex-1 input-field"
+                type="url"
+                placeholder="https://amazon.com/product/..."
+                value={form.productUrl}
+                onChange={(e) => updateField("productUrl", e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleScrape()}
+              />
+              <button
+                className="btn-primary px-4 whitespace-nowrap"
+                onClick={handleScrape}
+                disabled={scrapeLoading || !form.productUrl.trim()}
+              >
+                {scrapeLoading ? "Fetching..." : "Auto Fill"}
+              </button>
+            </div>
+            {scrapeError && (
+              <div className="warning-box">
+                <span className="text-yellow-400 font-semibold">Note:</span> {scrapeError}
+              </div>
+            )}
+          </div>
+        </Section>
+
+        {/* SECTION 2: Product Details */}
+        <Section
+          number="2"
+          title="Product Details"
+          id="details"
+          isOpen={openSections.details}
+          onToggle={() => toggleSection("details")}
+        >
+          <div className="space-y-3">
+            <div>
+              <label className="field-label">Product Name</label>
+              <div className="flex gap-2">
+                <input
+                  className="flex-1 input-field"
+                  placeholder="Full product name or model"
+                  value={form.productName}
+                  onChange={(e) => updateField("productName", e.target.value)}
+                />
+                <button
+                  className="btn-secondary px-3 text-sm whitespace-nowrap"
+                  onClick={handleCleanName}
+                  disabled={cleanLoading || !form.productName.trim()}
+                  title="Auto-shorten and clean the product name"
+                >
+                  {cleanLoading ? "..." : "✦ Clean Name"}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="field-label">Product Type</label>
+                <input
+                  className="input-field"
+                  placeholder="e.g. Backpack, Serum, Gadget"
+                  value={form.productType}
+                  onChange={(e) => updateField("productType", e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="field-label">Brand / Store Name</label>
+                <input
+                  className="input-field"
+                  placeholder="e.g. Nike, Your Store"
+                  value={form.brand}
+                  onChange={(e) => updateField("brand", e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="field-label">Target Audience</label>
+              <input
+                className="input-field"
+                placeholder="e.g. moms, college students, gym-goers"
+                value={form.audience}
+                onChange={(e) => updateField("audience", e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label className="field-label">Key Benefits (one per line)</label>
+              <textarea
+                className="input-field min-h-[80px]"
+                placeholder={"• Saves time\n• Works instantly\n• No batteries needed"}
+                value={form.benefits}
+                onChange={(e) => updateField("benefits", e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label className="field-label">Main Problem Solved</label>
+              <input
+                className="input-field"
+                placeholder="e.g. No more back pain while working from home"
+                value={form.mainProblem}
+                onChange={(e) => updateField("mainProblem", e.target.value)}
+              />
+            </div>
+          </div>
+        </Section>
+
+        {/* SECTION 3: Offer Details */}
+        <Section
+          number="3"
+          title="Offer Details"
+          id="offer"
+          isOpen={openSections.offer}
+          onToggle={() => toggleSection("offer")}
+        >
+          <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="field-label">Sale Price</label>
+                <input
+                  className="input-field"
+                  placeholder="$29.99"
+                  value={form.salePrice}
+                  onChange={(e) => updateField("salePrice", e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="field-label">Regular Price</label>
+                <input
+                  className="input-field"
+                  placeholder="$59.99"
+                  value={form.regularPrice}
+                  onChange={(e) => updateField("regularPrice", e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="field-label">Discount %</label>
+                <input
+                  className="input-field"
+                  placeholder="50%"
+                  value={form.discountPercent}
+                  onChange={(e) => updateField("discountPercent", e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="field-label">CTA (Call to Action)</label>
+              <input
+                className="input-field mb-2"
+                placeholder="Shop Now"
+                value={form.cta}
+                onChange={(e) => updateField("cta", e.target.value)}
+              />
+              <div className="flex flex-wrap gap-2">
+                {CTA_PRESETS.map((cta) => (
+                  <button
+                    key={cta}
+                    className={`preset-chip ${form.cta === cta ? "preset-chip-active" : ""}`}
+                    onClick={() => updateField("cta", cta)}
+                  >
+                    {cta}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="field-label">Holiday / Occasion</label>
+              <input
+                className="input-field"
+                placeholder="e.g. Mother's Day, Back to School, Black Friday"
+                value={form.holiday}
+                onChange={(e) => updateField("holiday", e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label className="field-label">Target Platform</label>
+              <div className="flex flex-wrap gap-2">
+                {PLATFORM_PRESETS.map((p) => (
+                  <button
+                    key={p}
+                    className={`preset-chip ${form.platform === p ? "preset-chip-active" : ""}`}
+                    onClick={() => updateField("platform", form.platform === p ? "" : p)}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </Section>
+
+        {/* SECTION 4: Generate */}
+        <Section
+          number="4"
+          title="Tone & Generate"
+          id="generate"
+          isOpen={openSections.generate}
+          onToggle={() => toggleSection("generate")}
+        >
+          <div className="space-y-3">
+            <div>
+              <label className="field-label">Tone / Style</label>
+              <div className="flex flex-wrap gap-2 mb-3">
+                {TONE_PRESETS.map((t) => (
+                  <button
+                    key={t}
+                    className={`preset-chip ${form.tone === t ? "preset-chip-active" : ""}`}
+                    onClick={() => updateField("tone", t)}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="field-label">Brand Style</label>
+              <input
+                className="input-field"
+                placeholder="e.g. fun and casual, professional, premium minimalist"
+                value={form.brandStyle}
+                onChange={(e) => updateField("brandStyle", e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label className="field-label">Additional Notes</label>
+              <textarea
+                className="input-field min-h-[60px]"
+                placeholder="Any extra context, promotions, disclaimers..."
+                value={form.notes}
+                onChange={(e) => updateField("notes", e.target.value)}
+              />
+            </div>
+
+            <button
+              className="btn-generate w-full py-4 text-lg font-bold"
+              onClick={handleGenerate}
+              disabled={loading || !form.productName.trim()}
+            >
+              {loading ? (
+                <span className="flex items-center justify-center gap-2">
+                  <span className="animate-spin inline-block w-4 h-4 border-2 border-orange-400 border-t-transparent rounded-full" />
+                  Generating...
+                </span>
+              ) : (
+                "⚡ Generate Ad Copy"
+              )}
+            </button>
+
+            {!form.productName.trim() && (
+              <p className="text-xs text-zinc-500 text-center">Enter a product name above to generate</p>
+            )}
+          </div>
+        </Section>
+
+        {/* SECTION 5: Ad Outputs */}
+        {outputs && (
+          <div id="outputs-section">
+            <div className="flex items-center justify-between mb-3 mt-6">
+              <div className="flex items-center gap-2">
+                <span className="section-number">5</span>
+                <h2 className="text-base font-semibold text-zinc-100">Ad Outputs</h2>
+              </div>
+              <ExportBar
+                onCopyAll={() => copyAllOutputs(allOutputText)}
+                onDownloadTxt={() => downloadTxt(allOutputText, form.productName)}
+                onDownloadAdSheet={() => downloadAdSheet(outputs, form)}
+              />
+            </div>
+
+            <div className="space-y-3">
+              <OutputCard title="Short Headline" content={outputs.shortHeadline} />
+              <OutputCard title="Medium Headline" content={outputs.mediumHeadline} />
+              <OutputCard title="Long Caption" content={outputs.longCaption} />
+              <OutputCard title="Short Caption" content={outputs.shortCaption} />
+
+              <div className="section-divider">Facebook</div>
+              <OutputCard title="Facebook Ad — Variation 1" content={outputs.facebookAd1} />
+              <OutputCard title="Facebook Ad — Variation 2" content={outputs.facebookAd2} />
+
+              <div className="section-divider">Instagram</div>
+              <OutputCard title="Instagram Story Text" content={outputs.instagramStory} />
+
+              <div className="section-divider">Image Text Builder</div>
+              <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-4 space-y-3">
+                <p className="text-xs text-zinc-500 uppercase tracking-widest font-semibold">Max 3 lines per overlay</p>
+                <OutputCard title="Image Text — Clean" content={outputs.imageTextClean} compact />
+                <OutputCard title="Image Text — Bold" content={outputs.imageTextBold} compact />
+                <OutputCard title="Image Text — Sale" content={outputs.imageTextSale} compact />
+              </div>
+
+              <div className="section-divider">Display Ads</div>
+              <OutputCard title="Square Ad Text" content={outputs.squareAd} />
+
+              <div className="section-divider">E-Commerce</div>
+              <OutputCard title="Shopify Promo Copy" content={outputs.shopifyPromo} />
+              <OutputCard title="eBay Promo Copy" content={outputs.ebayPromo} />
+
+              <div className="section-divider">Email & SMS</div>
+              <OutputCard title="Email Subject Lines" content={outputs.emailSubjects} multiline />
+              <OutputCard title="SMS Promo Text" content={outputs.smsPromo} />
+
+              <div className="section-divider">Google Ads</div>
+              <OutputCard title="Google Ads Headlines" content={outputs.googleHeadlines} multiline />
+              <OutputCard title="Google Ads Descriptions" content={outputs.googleDescriptions} multiline />
+
+              <div className="section-divider">Creator & CTA</div>
+              <OutputCard title="UGC Creator Brief" content={outputs.ugcBrief} multiline />
+              <OutputCard title="CTA Options" content={outputs.ctaOptions} multiline />
+            </div>
+
+            <div className="mt-6">
+              <ExportBar
+                onCopyAll={() => copyAllOutputs(allOutputText)}
+                onDownloadTxt={() => downloadTxt(allOutputText, form.productName)}
+                onDownloadAdSheet={() => downloadAdSheet(outputs, form)}
+                label="Export All"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function getAllOutputText(o: AdOutputs): string {
+  return [
+    `SHORT HEADLINE\n${o.shortHeadline}`,
+    `MEDIUM HEADLINE\n${o.mediumHeadline}`,
+    `SHORT CAPTION\n${o.shortCaption}`,
+    `LONG CAPTION\n${o.longCaption}`,
+    `FACEBOOK AD — VAR 1\n${o.facebookAd1}`,
+    `FACEBOOK AD — VAR 2\n${o.facebookAd2}`,
+    `INSTAGRAM STORY\n${o.instagramStory}`,
+    `IMAGE TEXT — CLEAN\n${o.imageTextClean}`,
+    `IMAGE TEXT — BOLD\n${o.imageTextBold}`,
+    `IMAGE TEXT — SALE\n${o.imageTextSale}`,
+    `SQUARE AD TEXT\n${o.squareAd}`,
+    `SHOPIFY PROMO\n${o.shopifyPromo}`,
+    `EBAY PROMO\n${o.ebayPromo}`,
+    `EMAIL SUBJECTS\n${o.emailSubjects}`,
+    `SMS PROMO\n${o.smsPromo}`,
+    `GOOGLE HEADLINES\n${o.googleHeadlines}`,
+    `GOOGLE DESCRIPTIONS\n${o.googleDescriptions}`,
+    `UGC BRIEF\n${o.ugcBrief}`,
+    `CTA OPTIONS\n${o.ctaOptions}`,
+  ].join("\n\n---\n\n");
+}
